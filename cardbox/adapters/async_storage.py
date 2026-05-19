@@ -348,28 +348,20 @@ class AsyncPostgresStorageAdapter:
         async with self._connection(conn) as db_conn:
             if box.box_id is None:
                 box.box_id = str(uuid6.uuid7())
-                result = await db_conn.execute(
-                    """
-                    INSERT INTO card_boxes (box_id, tenant_id, card_ids, parent_ids, updated_at)
-                    VALUES (%s, %s, %s, %s, current_timestamp)
-                    RETURNING box_id
-                    """,
-                    (box.box_id, tenant_id, card_ids_json, parent_ids_json),
-                )
-                row = await result.fetchone()
-            else:
-                result = await db_conn.execute(
-                    """
-                    UPDATE card_boxes
-                    SET card_ids = %s, parent_ids = %s, updated_at = current_timestamp
-                    WHERE box_id = %s AND tenant_id = %s
-                    RETURNING box_id
-                    """,
-                    (card_ids_json, parent_ids_json, box.box_id, tenant_id),
-                )
-                row = await result.fetchone()
-                if not row:
-                    raise ValueError(f"card_box with id {box.box_id} not found for tenant {tenant_id}")
+            result = await db_conn.execute(
+                """
+                INSERT INTO card_boxes (box_id, tenant_id, card_ids, parent_ids, updated_at)
+                VALUES (%s, %s, %s, %s, current_timestamp)
+                ON CONFLICT (box_id) DO UPDATE SET
+                    tenant_id = EXCLUDED.tenant_id,
+                    card_ids = EXCLUDED.card_ids,
+                    parent_ids = EXCLUDED.parent_ids,
+                    updated_at = current_timestamp
+                RETURNING box_id
+                """,
+                (box.box_id, tenant_id, card_ids_json, parent_ids_json),
+            )
+            row = await result.fetchone()
 
         box_id = str(row.get("box_id"))
         box.box_id = box_id
@@ -418,6 +410,19 @@ class AsyncPostgresStorageAdapter:
         box = CardBox(box_id=box_id, parent_ids=parent_ids)
         box.card_ids = card_ids
         return box
+
+    async def hydrate_card_box(self, box_id: str, tenant_id: str, *, conn: Any = None) -> Optional[tuple["CardBox", List["Card"]]]:
+        box = await self.load_card_box(box_id, tenant_id, conn=conn)
+        if box is None:
+            return None
+
+        cards: List["Card"] = []
+        for card_id in box.card_ids:
+            card = await self.get_card(card_id, tenant_id, conn=conn)
+            if card is None:
+                return None
+            cards.append(card)
+        return box, cards
 
     async def add_sync_task(self, card_id: str, tenant_id: str, operation: str, *, conn: Any = None) -> None:
         async with self._connection(conn) as db_conn:

@@ -201,16 +201,28 @@ class TextContent(Content):
     text: str
 
 
+def _is_valid_json_value(value: Any) -> bool:
+    if value is None or isinstance(value, (str, bool, int)):
+        return True
+    if isinstance(value, float):
+        return value == value and value not in (float("inf"), -float("inf"))
+    if isinstance(value, list):
+        return all(_is_valid_json_value(item) for item in value)
+    if isinstance(value, dict):
+        return all(isinstance(key, str) and _is_valid_json_value(item) for key, item in value.items())
+    return False
+
+
 class JsonContent(Content):
     """Represents structured JSON content (dict/list)."""
 
-    data: Union[Dict[str, Any], List[Any]]
+    data: Any
 
     @field_validator("data")
     @classmethod
     def _validate_json_data(cls, value: Any) -> Any:
-        if not isinstance(value, (dict, list)):
-            raise InvalidCardContentError("JsonContent.data must be a dict or list.")
+        if not _is_valid_json_value(value):
+            raise InvalidCardContentError("JsonContent.data must be a valid JSON value.")
         return value
 
 
